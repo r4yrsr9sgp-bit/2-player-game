@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Space Dodge</title>
+  <style>
+    :root { --bg:#08111f; --panel:#101a2e; --accent:#5eead4; --danger:#fb7185; --text:#e5eefc; }
+    html, body { margin:0; height:100%; background: radial-gradient(circle at top, #102040, var(--bg)); color:var(--text); font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; overflow:hidden; }
+    body { display:grid; place-items:center; }
+    .wrap { width:min(96vw, 520px); }
+    .hud { display:flex; justify-content:space-between; align-items:center; gap:12px; margin:0 0 10px; }
+    .pill { background:rgba(16,26,46,.88); border:1px solid rgba(94,234,212,.2); border-radius:999px; padding:10px 14px; backdrop-filter: blur(8px); }
+    canvas { width:100%; aspect-ratio: 3 / 4; display:block; background: linear-gradient(#091220, #0b1426 60%, #0a1020); border:1px solid rgba(255,255,255,.08); border-radius:18px; box-shadow: 0 18px 60px rgba(0,0,0,.45); touch-action:none; }
+    .overlay { position:fixed; inset:0; display:grid; place-items:center; background:rgba(2,6,23,.45); backdrop-filter: blur(6px); }
+    .card { width:min(92vw, 420px); background: rgba(16,26,46,.95); border:1px solid rgba(255,255,255,.1); border-radius:20px; padding:22px; text-align:center; box-shadow: 0 24px 80px rgba(0,0,0,.5); }
+    h1 { margin:0 0 8px; font-size:clamp(28px, 6vw, 42px); }
+    p { margin:8px 0; line-height:1.4; color:#c8d6f3; }
+    button { appearance:none; border:none; border-radius:14px; padding:14px 18px; font-weight:700; cursor:pointer; color:#06221d; background:linear-gradient(135deg, #5eead4, #7dd3fc); box-shadow:0 10px 24px rgba(94,234,212,.22); }
+    .small { font-size:13px; color:#9fb0d6; }
+    .hidden { display:none; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="hud">
+      <div class="pill">Score: <span id="score">0</span></div>
+      <div class="pill">High: <span id="high">0</span></div>
+    </div>
+    <canvas id="game" width="480" height="640" aria-label="Space Dodge game"></canvas>
+  </div>
+
+  <div class="overlay" id="overlay">
+    <div class="card">
+      <h1>Space Dodge</h1>
+      <p>Dodge the falling asteroids. Move with <b>A/D</b>, <b>←/→</b>, or touch/drag on mobile.</p>
+      <p class="small">Your score increases the longer you survive.</p>
+      <button id="startBtn">Start Game</button>
+    </div>
+  </div>
+
+<script>
+(() => {
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+  const scoreEl = document.getElementById('score');
+  const highEl = document.getElementById('high');
+  const overlay = document.getElementById('overlay');
+  const startBtn = document.getElementById('startBtn');
+
+  const W = canvas.width, H = canvas.height;
+  const keys = new Set();
+  let running = false, gameOver = false, score = 0, high = Number(localStorage.getItem('spaceDodgeHigh') || 0);
+  highEl.textContent = high;
+
+  const player = { x: W/2 - 18, y: H - 86, w: 36, h: 36, speed: 5.8 };
+  let stars = Array.from({length: 80}, () => ({ x: Math.random()*W, y: Math.random()*H, r: Math.random()*1.8 + .4, s: Math.random()*1.2 + .2 }));
+  let asteroids = [];
+  let frame = 0;
+  let spawnEvery = 42;
+
+  function reset() {
+    score = 0; frame = 0; spawnEvery = 42; asteroids = []; gameOver = false;
+    player.x = W/2 - player.w/2;
+    player.y = H - 86;
+    scoreEl.textContent = '0';
+  }
+
+  function start() {
+    reset();
+    running = true;
+    overlay.classList.add('hidden');
+    requestAnimationFrame(loop);
+  }
+
+  function end() {
+    running = false;
+    gameOver = true;
+    if (score > high) {
+      high = score;
+      localStorage.setItem('spaceDodgeHigh', String(high));
+      highEl.textContent = high;
+    }
+    document.querySelector('.card h1').textContent = 'Game Over';
+    document.querySelector('.card p').innerHTML = `Final score: <b>${score}</b>. Try again and beat your high score.`;
+    startBtn.textContent = 'Play Again';
+    overlay.classList.remove('hidden');
+  }
+
+  function spawnAsteroid() {
+    const size = 18 + Math.random()*26;
+    asteroids.push({ x: Math.random()*(W-size), y: -size, r: size/2, w: size, h: size, vy: 2.2 + Math.random()*2.8 + score/500 });
+  }
+
+  function drawBackground() {
+    ctx.clearRect(0, 0, W, H);
+    for (const s of stars) {
+      s.y += s.s;
+      if (s.y > H) { s.y = -2; s.x = Math.random()*W; }
+      ctx.fillStyle = `rgba(255,255,255,${0.35 + s.r/4})`;
+      ctx.beginPath(); ctx.arc(s.x, s.y, s.r, 0, Math.PI*2); ctx.fill();
+    }
+    const g = ctx.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, 'rgba(94,234,212,.10)');
+    g.addColorStop(1, 'rgba(251,113,133,.03)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
+  }
+
+  function drawPlayer() {
+    ctx.save();
+    ctx.translate(player.x + player.w/2, player.y + player.h/2);
+    ctx.fillStyle = '#5eead4';
+    ctx.beginPath();
+    ctx.moveTo(0, -22); ctx.lineTo(18, 14); ctx.lineTo(0, 8); ctx.lineTo(-18, 14); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#e5eefc';
+    ctx.beginPath();
+    ctx.arc(0, -2, 4.5, 0, Math.PI*2); ctx.fill();
+    ctx.restore();
+  }
+
+  function drawAsteroid(a) {
+    ctx.fillStyle = '#fb7185';
+    ctx.beginPath();
+    ctx.arc(a.x + a.w/2, a.y + a.h/2, a.r, 0, Math.PI*2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,.16)';
+    ctx.beginPath();
+    ctx.arc(a.x + a.w/2 - a.r/3, a.y + a.h/2 - a.r/3, a.r/3, 0, Math.PI*2);
+    ctx.fill();
+  }
+
+  function hit(a, b) {
+    return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+  }
+
+  function loop() {
+    if (!running) return;
+    frame++;
+    score = Math.floor(frame / 6);
+    scoreEl.textContent = score;
+    if (frame % spawnEvery === 0) spawnAsteroid();
+    if (frame % 360 === 0 && spawnEvery > 18) spawnEvery--;
+
+    if (keys.has('ArrowLeft') || keys.has('a') || keys.has('A')) player.x -= player.speed;
+    if (keys.has('ArrowRight') || keys.has('d') || keys.has('D')) player.x += player.speed;
+    player.x = Math.max(0, Math.min(W - player.w, player.x));
+
+    for (const a of asteroids) a.y += a.vy;
+    asteroids = asteroids.filter(a => a.y < H + 50);
+
+    for (const a of asteroids) if (hit(player, a)) return end();
+
+    drawBackground();
+    for (const a of asteroids) drawAsteroid(a);
+    drawPlayer();
+
+    ctx.fillStyle = 'rgba(255,255,255,.12)';
+    ctx.fillRect(0, H-22, W, 22);
+
+    requestAnimationFrame(loop);
+  }
+
+  window.addEventListener('keydown', e => { keys.add(e.key); if (['ArrowLeft','ArrowRight',' '].includes(e.key)) e.preventDefault(); });
+  window.addEventListener('keyup', e => keys.delete(e.key));
+
+  let dragging = false;
+  canvas.addEventListener('pointerdown', e => { dragging = true; canvas.setPointerCapture(e.pointerId); moveTouch(e); });
+  canvas.addEventListener('pointermove', e => { if (dragging) moveTouch(e); });
+  canvas.addEventListener('pointerup', () => dragging = false);
+  canvas.addEventListener('pointercancel', () => dragging = false);
+
+  function moveTouch(e) {
+    const rect = canvas.getBoundingClientRect();
+    const x = (e.clientX - rect.left) * (canvas.width / rect.width);
+    player.x = Math.max(0, Math.min(W - player.w, x - player.w/2));
+  }
+
+  startBtn.addEventListener('click', () => {
+    document.querySelector('.card h1').textContent = 'Space Dodge';
+    document.querySelector('.card p').innerHTML = 'Dodge the falling asteroids. Move with <b>A/D</b>, <b>←/→</b>, or touch/drag on mobile.';
+    startBtn.textContent = 'Start Game';
+    start();
+  });
+
+  drawBackground();
+  drawPlayer();
+  ctx.fillStyle = '#c8d6f3';
+  ctx.font = '16px system-ui';
+  ctx.fillText('Press Start Game', 16, 28);
+})();
+</script>
+</body>
+</html>
